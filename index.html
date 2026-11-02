@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel do Restaurante</title>
+<style>
+:root{--ink:#10141a;--panel:#181e27;--line:#2c3644;--cream:#f4eee3;--muted:#a9b1bd;--amber:#f2b64d;--bad:#ee6a52;--ok:#6fcf97;--tv-w:50%;--fit:cover}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden;background:#000;color:var(--cream);font:16px/1.4 system-ui,"Segoe UI",Roboto,sans-serif}
+body:not(.active){cursor:none}
+
+/* Layout principal */
+#stage{display:flex;height:100%}
+.panel{position:relative;overflow:hidden;min-width:0;min-height:0}
+#tvPanel{flex:0 0 var(--tv-w);background:#000}
+#adPanel{flex:1 1 0;background:#0a0c10}
+body[data-side="right"] #tvPanel{order:2}
+body[data-layout="column"] #stage{flex-direction:column}
+
+/* Propaganda */
+.slide{position:absolute;inset:0;width:100%;height:100%;object-fit:var(--fit);opacity:0}
+.slide.on{opacity:1}
+#adEmpty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:.4rem;color:var(--muted);padding:2rem;font-size:clamp(16px,2vw,28px)}
+
+/* TV */
+#video{width:100%;height:100%;object-fit:contain;background:#000;display:block}
+#tvUI{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none;opacity:0;transition:opacity .25s;z-index:4}
+body.active #tvUI{opacity:1}
+#tvUI>*{pointer-events:auto}
+body:not(.active) #tvUI>*{pointer-events:none}
+.top{display:flex;gap:.75rem;align-items:center;padding:14px 16px 40px;background:linear-gradient(#000c,#0000)}
+.top strong{flex:1;font-size:clamp(18px,2vw,30px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chNum{color:var(--amber);font-weight:700;font-size:clamp(18px,2vw,30px);min-width:2ch}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:40px 16px 14px;background:linear-gradient(#0000,#000c)}
+button{font:inherit;color:var(--cream);background:#10141acc;border:1px solid var(--line);border-radius:10px;padding:9px 14px;min-height:44px;cursor:pointer}
+button:hover{border-color:var(--amber)}
+button.on{background:var(--amber);color:#1a1405;border-color:var(--amber)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+
+#status,#fail{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;padding:24px;background:#000a;z-index:3;font-size:clamp(16px,1.8vw,24px)}
+#fail .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+#status.idle .spin{display:none}
+.spin{width:42px;height:42px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--amber);animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:3s}.slide{transition:none}}
+#numEntry{position:absolute;top:16px;right:20px;z-index:6;font-size:clamp(36px,6vw,80px);font-weight:700;color:var(--amber);text-shadow:0 2px 8px #000}
+#toasts{position:absolute;left:12px;right:12px;top:76px;z-index:6;display:grid;gap:8px;justify-items:start;pointer-events:none}
+.toast{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--muted);padding:10px 14px;border-radius:8px;max-width:100%}
+.toast.warn{border-left-color:var(--amber)}
+.toast.bad{border-left-color:var(--bad)}
+.toast.ok{border-left-color:var(--ok)}
+
+/* Lista de canais */
+#drawer{position:absolute;top:0;right:0;bottom:0;width:min(400px,100%);background:var(--panel);border-left:1px solid var(--line);transform:translateX(105%);transition:transform .25s;z-index:7;display:flex;flex-direction:column;gap:10px;padding:14px}
+#drawer.open{transform:none}
+.dhead{display:flex;justify-content:space-between;align-items:center}
+.tabs{display:flex;gap:8px}
+.tabs button{flex:1}
+#chList{list-style:none;overflow:auto;flex:1}
+#chList li{display:flex;border-bottom:1px solid var(--line)}
+#chList .pick{flex:1;text-align:left;background:none;border:0;border-radius:0;min-height:46px}
+#chList .star{background:none;border:0;font-size:1.3rem;color:var(--amber)}
+#chList li.cur .pick{color:var(--amber);font-weight:700}
+#count{color:var(--muted);font-size:.85rem}
+
+/* Configurações */
+input,select,textarea{font:inherit;color:var(--cream);background:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px 11px;width:100%}
+dialog{margin:auto;width:min(720px,94vw);max-height:92vh;overflow:auto;background:var(--panel);color:var(--cream);border:1px solid var(--line);border-radius:14px}
+dialog::backdrop{background:#000b}
+.dlg-head{position:sticky;top:0;z-index:2;background:var(--panel);display:flex;justify-content:space-between;align-items:center;padding:16px 22px;border-bottom:1px solid var(--line)}
+.sec{padding:20px 22px;display:grid;gap:12px;border-bottom:1px solid var(--line)}
+.sec h3{font-size:1.1rem}
+.sec p.hint{color:var(--muted);font-size:.88rem}
+label{display:grid;gap:4px;color:var(--muted);font-size:.9rem}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.inline{display:flex;gap:8px;flex-wrap:wrap}
+.inline input[type=url],.inline input[type=text]{flex:1;min-width:180px}
+#thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+#thumbs figure{display:grid;gap:6px}
+#thumbs img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:8px;background:#000}
+#thumbs button{min-height:36px;padding:4px 8px;font-size:.85rem}
+</style>
+</head>
+<body data-side="left">
+
+<main id="stage">
+  <!-- CANAIS DE TV -->
+  <section id="tvPanel" class="panel" aria-label="Canais de TV">
+    <video id="video" muted playsinline autoplay></video>
+
+    <div id="status" hidden><div class="spin"></div><p id="statusText"></p></div>
+    <div id="fail" hidden>
+      <p id="failText"></p>
+      <div class="row">
+        <button id="fRetry">Tentar de novo</button>
+        <button id="fNext">Próximo canal</button>
+        <button id="fUpdate">Atualizar canais</button>
+      </div>
+    </div>
+    <div id="numEntry" hidden></div>
+    <div id="toasts" aria-live="polite"></div>
+
+    <div id="tvUI">
+      <div class="top">
+        <span id="chNum"></span>
+        <strong id="chName">Sem canal</strong>
+        <button id="favBtn">☆ Favoritar</button>
+      </div>
+      <div class="bar">
+        <button id="bPrev">‹ Anterior</button>
+        <button id="bNext">Próximo ›</button>
+        <button id="bList">Lista de canais</button>
+        <button id="bFavOnly" aria-pressed="false">Só favoritos: não</button>
+        <button id="bRefresh">Atualizar canais</button>
+        <button id="bMute">Som desligado</button>
+        <button id="bFull">Tela cheia</button>
+        <button id="bSettings">Configurações</button>
+      </div>
+    </div>
+
+    <aside id="drawer" aria-label="Lista de canais">
+      <div class="dhead"><strong>Canais</strong><button id="dClose">Fechar</button></div>
+      <div class="tabs"><button id="tAll" class="on">Todos</button><button id="tFav">Favoritos</button></div>
+      <input id="q" type="search" placeholder="Buscar canal">
+      <select id="group" aria-label="Grupo"></select>
+      <ul id="chList"></ul>
+      <p id="count"></p>
+    </aside>
+  </section>
+
+  <!-- PROPAGANDA -->
+  <section id="adPanel" class="panel" aria-label="Propaganda">
+    <img class="slide" alt="">
+    <img class="slide" alt="">
+    <div id="adEmpty">
+      <p><strong>Nenhuma propaganda ainda</strong></p>
+      <p>Abra as configurações e envie as imagens.</p>
+    </div>
+  </section>
+</main>
+
+<dialog id="settings">
+  <div class="dlg-head"><strong>Configurações</strong><button id="sClose">Fechar</button></div>
+
+  <div class="sec">
+    <h3>Layout da tela</h3>
+    <div class="two">
+      <label>Disposição
+        <select id="sLayout"><option value="row">Lado a lado</option><option value="column">Um em cima do outro</option></select>
+      </label>
+      <label>Canais de TV ficam
+        <select id="sSide"><option value="left">Na esquerda / em cima (propaganda do outro lado)</option><option value="right">Na direita / embaixo (propaganda do outro lado)</option></select>
+      </label>
+    </div>
+    <label>Tamanho do painel de canais: <span id="sWidthVal"></span>
+      <input id="sWidth" type="range" min="25" max="75" step="1">
+    </label>
+    <p class="hint">A propaganda ocupa o espaço que sobrar. As mudanças aparecem na hora.</p>
+  </div>
+
+  <div class="sec">
+    <h3>Lista de canais (M3U)</h3>
+    <label>Endereço da lista (link .m3u ou .m3u8)
+      <span class="inline">
+        <input id="sUrl" type="url" placeholder="https://exemplo.com/lista.m3u">
+        <button id="bLoadUrl">Carregar lista</button>
+      </span>
+    </label>
+    <label>Ou envie um arquivo .m3u
+      <input id="sFile" type="file" accept=".m3u,.m3u8,.txt,audio/x-mpegurl,application/vnd.apple.mpegurl">
+    </label>
+    <label>Ou cole o conteúdo da lista
+      <textarea id="sText" rows="4" placeholder="#EXTM3U&#10;#EXTINF:-1,Nome do canal&#10;https://..."></textarea>
+    </label>
+    <div class="inline"><button id="bLoadText">Usar texto colado</button><button id="bUpdate">Atualizar canais agora</button></div>
+    <p class="hint" id="sInfo"></p>
+    <label>Atualizar a lista sozinha a cada (horas, 0 = desligado)
+      <input id="sAuto" type="number" min="0" max="168" step="1">
+    </label>
+  </div>
+
+  <div class="sec">
+    <h3>Propagandas</h3>
+    <label>Enviar imagens (pode escolher várias)
+      <input id="sImgs" type="file" accept="image/*" multiple>
+    </label>
+    <div id="thumbs"></div>
+    <div class="two">
+      <label>Segundos por imagem
+        <input id="sAdSec" type="number" min="2" max="120" step="1">
+      </label>
+      <label>Ajuste da imagem
+        <select id="sFit"><option value="cover">Preencher o painel (pode cortar)</option><option value="contain">Mostrar inteira (pode sobrar borda)</option></select>
+      </label>
+    </div>
+    <div class="two">
+      <label>Efeito ao trocar de propaganda
+        <select id="sFx">
+          <option value="fade">Dissolver</option>
+          <option value="slide">Deslizar para o lado</option>
+          <option value="slideup">Deslizar para cima</option>
+          <option value="zoom">Zoom</option>
+          <option value="cut">Corte seco (sem efeito)</option>
+          <option value="random">Aleatório</option>
+        </select>
+      </label>
+      <label>Duração do efeito (segundos)
+        <input id="sFxTime" type="number" min="0.2" max="3" step="0.1">
+      </label>
+    </div>
+    <div class="inline"><button id="bTestFx">Testar efeito</button></div>
+  </div>
+
+  <div class="sec">
+    <h3>Conexão dos canais</h3>
+    <div class="two">
+      <label>Tentativas automáticas se o canal falhar
+        <input id="sRetries" type="number" min="0" max="30" step="1">
+      </label>
+      <label>Segundos entre as tentativas
+        <input id="sDelay" type="number" min="1" max="60" step="1">
+      </label>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h3>Segurança e favoritos</h3>
+    <label>PIN para abrir as configurações (deixe vazio para não pedir)
+      <input id="sPin" type="text" inputmode="numeric" autocomplete="off">
+    </label>
+    <div class="inline"><button id="bClearFavs">Limpar favoritos</button></div>
+  </div>
+</dialog>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js"></script>
+<script>
+(function () {
+'use strict';
+
+/* ---------- utilidades ---------- */
+const $ = s => document.querySelector(s);
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+
+/* Imagens e lista M3U ficam no IndexedDB (aguenta arquivos grandes) */
+const DB = (() => {
+  let dbp = null;
+  function open() {
+    if (!dbp) dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('painel-restaurante', 1);
+      r.onupgradeneeded = () => {
+        r.result.createObjectStore('images', { keyPath: 'id', autoIncrement: true });
+        r.result.createObjectStore('kv');
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    return dbp;
+  }
+  async function tx(store, mode, fn) {
+    const d = await open();
+    return new Promise((res, rej) => {
+      const t = d.transaction(store, mode);
+      const req = fn(t.objectStore(store));
+      t.oncomplete = () => res(req ? req.result : undefined);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
+    });
+  }
+  return {
+    getImages: () => tx('images', 'readonly', s => s.getAll()),
+    addImage: (blob, name) => tx('images', 'readwrite', s => s.add({ blob, name })),
+    delImage: id => tx('images', 'readwrite', s => s.delete(id)),
+    get: k => tx('kv', 'readonly', s => s.get(k)),
+    set: (k, v) => tx('kv', 'readwrite', s => s.put(v, k))
+  };
+})();
+
+/* ---------- estado ---------- */
+const defaults = { m3uUrl: '', layout: 'row', tvSide: 'left', tvWidth: 50, adSeconds: 8, adFit: 'cover', adFx: 'fade', adFxTime: 1, retries: 5, retryDelay: 4, autoUpdateHours: 0, pin: '' };
+let cfg = Object.assign({}, defaults, LS.get('cfg', {}));
+let favs = new Set(LS.get('favs', []));
+let favOnly = !!LS.get('favOnly', false);
+let channels = [];
+let curIndex = -1;
+const video = $('#video');
+const drawer = $('#drawer');
+const settings = $('#settings');
+
+function saveCfg() { LS.set('cfg', cfg); }
+
+function applyLayout() {
+  document.body.dataset.side = cfg.tvSide;
+  document.body.dataset.layout = cfg.layout;
+  const root = document.documentElement.style;
+  root.setProperty('--tv-w', cfg.tvWidth + '%');
+  root.setProperty('--fit', cfg.adFit);
+}
+
+/* ---------- avisos na tela ---------- */
+function toast(msg, kind, ms) {
+  const box = $('#toasts');
+  const t = document.createElement('div');
+  t.className = 'toast ' + (kind || '');
+  t.textContent = msg;
+  box.append(t);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => t.remove(), ms || 6000);
+}
+function setStatus(text, spin) {
+  const s = $('#status');
+  s.hidden = false;
+  s.classList.toggle('idle', spin === false);
+  $('#statusText').textContent = text;
+}
+function hideStatus() { $('#status').hidden = true; }
+function hideFail() { $('#fail').hidden = true; }
+
+/* ---------- lista M3U ---------- */
+function parseM3U(text) {
+  const out = [];
+  let cur = null;
+  text.split(/\r?\n/).forEach(raw => {
+    const l = raw.trim();
+    if (!l) return;
+    if (l.startsWith('#EXTINF')) {
+      const name = l.slice(l.lastIndexOf(',') + 1).trim();
+      const tn = (l.match(/tvg-name="([^"]*)"/) || [])[1];
+      const group = (l.match(/group-title="([^"]*)"/) || [])[1];
+      cur = { name: name || tn || 'Canal', group: group || '' };
+    } else if (!l.startsWith('#')) {
+      if (cur) { cur.url = l; out.push(cur); cur = null; }
+      else if (/^https?:\/\//i.test(l)) out.push({ name: l, group: '', url: l });
+    }
+  });
+  return out;
+}
+
+async function loadChannels() {
+  let text = null, fetched = false;
+  if (cfg.m3uUrl) {
+    try {
+      const r = await fetch(cfg.m3uUrl, { cache: 'no-store' });
+      if (!r.ok) throw new Error('erro ' + r.status);
+      text = await r.text();
+      fetched = true;
+    } catch (e) {
+      toast('Não foi possível baixar a lista M3U (' + (e.message || 'sem conexão') + '). Usando a última lista salva.', 'warn', 9000);
+    }
+  }
+  if (text == null) { try { text = await DB.get('m3u'); } catch (e) { text = null; } }
+  const list = text ? parseM3U(text) : [];
+  if (fetched && list.length) { try { await DB.set('m3u', text); } catch (e) {} }
+  channels = list;
+  fillGroups();
+  $('#sInfo').textContent = list.length ? list.length + ' canais carregados.' : 'Nenhuma lista carregada.';
+  return list.length;
+}
+
+async function reloadList() {
+  const url = channels[curIndex] ? channels[curIndex].url : '';
+  const n = await loadChannels();
+  curIndex = url ? channels.findIndex(c => c.url === url) : -1;
+  updateTopBar();
+  renderList();
+  return n;
+}
+
+async function refreshChannels() {
+  toast('Atualizando a lista de canais…');
+  const n = await reloadList();
+  if (!n) { setStatus('Nenhum canal carregado. Abra as configurações e adicione uma lista M3U.', false); return; }
+  toast(n + ' canais carregados.', 'ok');
+  openChannel(curIndex < 0 ? 0 : curIndex);
+}
+
+async function useM3UText(text) {
+  if (!parseM3U(text).length) { toast('Não encontrei canais nesse conteúdo. Confira se é uma lista M3U.', 'bad'); return; }
+  await DB.set('m3u', text);
+  cfg.m3uUrl = '';
+  saveCfg();
+  $('#sUrl').value = '';
+  await refreshChannels();
+}
+
+let autoTimer = null;
+function scheduleAuto() {
+  clearInterval(autoTimer);
+  if (cfg.autoUpdateHours > 0) autoTimer = setInterval(reloadList, cfg.autoUpdateHours * 3600e3);
+}
+
+/* ---------- player com reconexão ---------- */
+let hls = null, cur = null, attempt = 0, retryTimer = null;
+const DIRECT = /\.(mp4|webm|ogv|mp3|aac|m4a)(\?|#|$)/i;
+
+function teardown() {
+  if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+  video.removeAttribute('src');
+  try { video.load(); } catch (e) {}
+}
+
+function openChannel(index, isRetry) {
+  const ch = channels[index];
+  if (!ch) return;
+  clearTimeout(retryTimer);
+  if (cur) clearTimeout(cur.wd);
+  teardown();
+  if (!isRetry) { attempt = 0; hideFail(); }
+  curIndex = index;
+  LS.set('lastUrl', ch.url);
+  updateTopBar();
+  renderList();
+  setStatus(isRetry ? 'Reconectando em ' + ch.name + '… (tentativa ' + attempt + ' de ' + cfg.retries + ')' : 'Abrindo ' + ch.name + '…');
+
+  const mine = cur = { ch: ch, ok: false, failed: false, wd: null, recovered: false };
+  mine.wd = setTimeout(fail, 20000);
+  const playIt = () => { const p = video.play(); if (p && p.catch) p.catch(() => {}); };
+  try {
+    if (DIRECT.test(ch.url) || !(window.Hls && Hls.isSupported())) {
+      video.src = ch.url;
+      playIt();
+    } else {
+      hls = new Hls({ maxBufferLength: 20, manifestLoadingMaxRetry: 2, manifestLoadingRetryDelay: 1000, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 });
+      hls.on(Hls.Events.MANIFEST_PARSED, playIt);
+      hls.on(Hls.Events.ERROR, (ev, data) => {
+        if (cur !== mine || !data.fatal) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mine.recovered) { mine.recovered = true; hls.recoverMediaError(); return; }
+        fail();
+      });
+      hls.loadSource(ch.url);
+      hls.attachMedia(video);
+    }
+  } catch (e) { fail(); }
+}
+
+function fail() {
+  const c = cur;
+  if (!c || c.failed) return;
+  c.failed = true;
+  clearTimeout(c.wd);
+  teardown();
+  attempt++;
+  const max = cfg.retries;
+  if (attempt <= max) {
+    const msg = 'Não foi possível abrir “' + c.ch.name + '”. Tentando de novo (' + attempt + ' de ' + max + ')…';
+    toast(msg, 'warn');
+    setStatus(msg);
+    retryTimer = setTimeout(() => openChannel(curIndex, true), Math.max(1, cfg.retryDelay) * 1000);
+  } else {
+    hideStatus();
+    let txt = 'Não foi possível abrir “' + c.ch.name + '” depois de ' + max + ' tentativas.';
+    if (location.protocol === 'https:' && /^http:\/\//i.test(c.ch.url)) txt += ' Este canal usa http:// e o navegador bloqueia em páginas https://.';
+    $('#failText').textContent = txt;
+    $('#fail').hidden = false;
+    toast('Canal indisponível: ' + c.ch.name, 'bad');
+  }
+}
+
+video.addEventListener('playing', () => {
+  if (!cur) return;
+  clearTimeout(cur.wd);
+  cur.ok = true;
+  attempt = 0;
+  hideStatus();
+  hideFail();
+});
+video.addEventListener('waiting', () => { if (cur && cur.ok && !cur.failed) { clearTimeout(cur.wd); cur.wd = setTimeout(fail, 25000); } });
+video.addEventListener('error', () => { if (cur && !cur.failed) fail(); });
+video.addEventListener('ended', () => { if (cur && !cur.failed) fail(); });
+addEventListener('online', () => { if (!$('#fail').hidden && curIndex >= 0) openChannel(curIndex); });
+
+/* ---------- troca de canal ---------- */
+function visibleIndices() {
+  const out = [];
+  channels.forEach((c, i) => { if (!favOnly || favs.has(c.url)) out.push(i); });
+  return out;
+}
+function step(dir) {
+  const list = visibleIndices();
+  if (!list.length) { toast(favOnly ? 'Você ainda não marcou canais favoritos.' : 'Nenhum canal carregado.', 'warn'); return; }
+  let pos = list.indexOf(curIndex);
+  pos = pos < 0 ? (dir > 0 ? 0 : list.length - 1) : (pos + dir + list.length) % list.length;
+  openChannel(list[pos]);
+}
+
+let numBuf = '', numTimer = null;
+function onDigit(d) {
+  numBuf += d;
+  const el = $('#numEntry');
+  el.hidden = false;
+  el.textContent = numBuf;
+  clearTimeout(numTimer);
+  numTimer = setTimeout(() => {
+    const n = parseInt(numBuf, 10);
+    numBuf = '';
+    el.hidden = true;
+    if (n >= 1 && n <= channels.length) openChannel(n - 1);
+    else toast('O canal ' + n + ' não existe.', 'warn');
+  }, 1500);
+}
+
+/* ---------- favoritos ---------- */
+function toggleFav(url) {
+  if (favs.has(url)) favs.delete(url); else favs.add(url);
+  LS.set('favs', Array.from(favs));
+  updateTopBar();
+}
+
+function updateTopBar() {
+  const c = channels[curIndex];
+  $('#chNum').textContent = c ? String(curIndex + 1) : '';
+  $('#chName').textContent = c ? c.name : 'Sem canal';
+  const isFav = !!(c && favs.has(c.url));
+  $('#favBtn').textContent = isFav ? '★ Favorito' : '☆ Favoritar';
+  $('#favBtn').classList.toggle('on', isFav);
+  $('#bFavOnly').classList.toggle('on', favOnly);
+  $('#bFavOnly').setAttribute('aria-pressed', favOnly);
+  $('#bFavOnly').textContent = 'Só favoritos: ' + (favOnly ? 'sim' : 'não');
+  $('#bMute').textContent = video.muted ? 'Som desligado' : 'Som ligado';
+}
+
+/* ---------- gaveta com a lista de canais ---------- */
+let drawerTab = 'all';
+function fillGroups() {
+  const gs = Array.from(new Set(channels.map(c => c.group).filter(Boolean))).sort();
+  const sel = $('#group');
+  sel.innerHTML = '<option value="">Todos os grupos</option>';
+  gs.forEach(g => { const o = document.createElement('option'); o.value = g; o.textContent = g; sel.append(o); });
+  sel.hidden = !gs.length;
+}
+function renderList() {
+  if (!drawer.classList.contains('open')) return;
+  const q = $('#q').value.trim().toLowerCase();
+  const g = $('#group').value;
+  const box = $('#chList');
+  box.textContent = '';
+  let shown = 0, total = 0;
+  channels.forEach((c, i) => {
+    if (drawerTab === 'fav' && !favs.has(c.url)) return;
+    if (g && c.group !== g) return;
+    if (q && c.name.toLowerCase().indexOf(q) < 0) return;
+    total++;
+    if (shown >= 300) return;
+    shown++;
+    const li = document.createElement('li');
+    if (i === curIndex) li.className = 'cur';
+    const b = document.createElement('button');
+    b.className = 'pick';
+    b.textContent = (i + 1) + '  ' + c.name;
+    b.onclick = () => { openChannel(i); closeDrawer(); };
+    const s = document.createElement('button');
+    s.className = 'star';
+    s.textContent = favs.has(c.url) ? '★' : '☆';
+    s.setAttribute('aria-label', 'Favoritar ' + c.name);
+    s.onclick = () => { toggleFav(c.url); renderList(); };
+    li.append(b, s);
+    box.append(li);
+  });
+  $('#count').textContent = !total ? 'Nenhum canal encontrado.' : (total > shown ? 'Mostrando ' + shown + ' de ' + total + '. Use a busca para filtrar.' : total + ' canais');
+}
+function openDrawer() { drawer.classList.add('open'); renderList(); wake(); }
+function closeDrawer() { drawer.classList.remove('open'); }
+function setTab(t) {
+  drawerTab = t;
+  $('#tAll').classList.toggle('on', t === 'all');
+  $('#tFav').classList.toggle('on', t === 'fav');
+  renderList();
+}
+
+/* ---------- propagandas ---------- */
+let ads = [], adIdx = -1, adTimer = null, adFront = 0;
+
+async function loadAds() {
+  let rows = [];
+  try { rows = await DB.getImages(); } catch (e) { toast('Não foi possível ler as imagens salvas neste navegador.', 'bad'); }
+  ads.forEach(a => URL.revokeObjectURL(a.url));
+  ads = rows.map(r => ({ id: r.id, name: r.name, url: URL.createObjectURL(r.blob) }));
+  restartAds();
+}
+function restartAds() {
+  clearInterval(adTimer);
+  if (fxDone) fxDone();
+  const slides = document.querySelectorAll('.slide');
+  if (!ads.length) {
+    slides.forEach(s => { s.classList.remove('on'); s.removeAttribute('src'); });
+    $('#adEmpty').hidden = false;
+    return;
+  }
+  $('#adEmpty').hidden = true;
+  adIdx = -1;
+  showNextAd();
+  if (ads.length > 1) adTimer = setInterval(showNextAd, Math.max(2, cfg.adSeconds) * 1000);
+}
+function showNextAd() {
+  adIdx = (adIdx + 1) % ads.length;
+  const slides = document.querySelectorAll('.slide');
+  const prev = slides[adFront], next = slides[adFront ^ 1];
+  const url = ads[adIdx].url;
+  const swap = () => { swapSlides(prev, next); adFront ^= 1; };
+  if (next.getAttribute('src') === url) { swap(); return; }
+  next.onload = swap;
+  next.src = url;
+}
+
+let fxDone = null;
+const FX_LIST = ['fade', 'slide', 'slideup', 'zoom'];
+function swapSlides(prev, next) {
+  if (fxDone) fxDone();
+  let fx = cfg.adFx;
+  if (fx === 'random') fx = FX_LIST[Math.floor(Math.random() * FX_LIST.length)];
+  const secs = Math.max(0.2, Math.min(cfg.adFxTime, cfg.adSeconds - 0.5));
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const had = prev.classList.contains('on');
+  next.style.zIndex = 2;
+  prev.style.zIndex = 1;
+  next.classList.add('on');
+  if (fx === 'cut' || reduce || !next.animate) { prev.classList.remove('on'); return; }
+
+  const opt = { duration: secs * 1000, easing: 'ease-in-out', fill: 'both' };
+  const anims = [];
+  if (!had || fx === 'fade') {
+    anims.push(next.animate([{ opacity: 0 }, { opacity: 1 }], opt));
+  } else if (fx === 'slide') {
+    anims.push(next.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], opt));
+    anims.push(prev.animate([{ transform: 'none' }, { transform: 'translateX(-100%)' }], opt));
+  } else if (fx === 'slideup') {
+    anims.push(next.animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], opt));
+    anims.push(prev.animate([{ transform: 'none' }, { transform: 'translateY(-100%)' }], opt));
+  } else {
+    anims.push(next.animate([{ opacity: 0, transform: 'scale(1.25)' }, { opacity: 1, transform: 'none' }], opt));
+  }
+  const done = () => {
+    fxDone = null;
+    anims.forEach(a => a.cancel());
+    prev.classList.remove('on');
+  };
+  fxDone = done;
+  anims[0].onfinish = () => { if (fxDone === done) done(); };
+}
+async function shrink(file) {
+  if (file.size < 1.5e6 || !/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1920 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k);
+    c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', 0.9));
+  } catch (e) { return file; }
+}
+function renderThumbs() {
+  const box = $('#thumbs');
+  box.textContent = '';
+  if (!ads.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Nenhuma imagem enviada.'; box.append(p); return; }
+  ads.forEach(a => {
+    const f = document.createElement('figure');
+    const im = document.createElement('img');
+    im.src = a.url; im.alt = a.name;
+    const b = document.createElement('button');
+    b.textContent = 'Remover';
+    b.onclick = async () => { await DB.delImage(a.id); await loadAds(); renderThumbs(); };
+    f.append(im, b);
+    box.append(f);
+  });
+}
+
+/* ---------- configurações ---------- */
+const bindings = [
+  ['sLayout', 'layout'], ['sSide', 'tvSide'], ['sWidth', 'tvWidth', Number], ['sAdSec', 'adSeconds', Number], ['sFit', 'adFit'], ['sFx', 'adFx'], ['sFxTime', 'adFxTime', Number],
+  ['sRetries', 'retries', Number], ['sDelay', 'retryDelay', Number], ['sAuto', 'autoUpdateHours', Number], ['sPin', 'pin']
+];
+bindings.forEach(b => {
+  const el = $('#' + b[0]);
+  el.addEventListener('input', () => {
+    let v = el.value;
+    if (b[2]) { v = b[2](v); if (!isFinite(v)) return; }
+    cfg[b[1]] = v;
+    saveCfg();
+    applyLayout();
+    $('#sWidthVal').textContent = cfg.tvWidth + '%';
+    if (b[1] === 'adSeconds') restartAds();
+    if (b[1] === 'autoUpdateHours') scheduleAuto();
+  });
+});
+function fillSettings() {
+  bindings.forEach(b => { $('#' + b[0]).value = cfg[b[1]]; });
+  $('#sWidthVal').textContent = cfg.tvWidth + '%';
+  $('#sUrl').value = cfg.m3uUrl;
+  $('#sInfo').textContent = channels.length ? channels.length + ' canais carregados.' : 'Nenhuma lista carregada.';
+  renderThumbs();
+}
+function openSettings() {
+  if (cfg.pin) {
+    const p = prompt('Digite o PIN das configurações');
+    if (p !== cfg.pin) { if (p !== null) toast('PIN incorreto.', 'warn'); return; }
+  }
+  fillSettings();
+  settings.showModal();
+}
+
+$('#bLoadUrl').onclick = async () => {
+  const u = $('#sUrl').value.trim();
+  if (!u) { toast('Digite o endereço da lista M3U.', 'warn'); return; }
+  cfg.m3uUrl = u; saveCfg();
+  settings.close();
+  await refreshChannels();
+};
+$('#bLoadText').onclick = async () => { const t = $('#sText').value; if (t.trim()) { settings.close(); await useM3UText(t); $('#sText').value = ''; } };
+$('#sFile').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const t = await f.text();
+  e.target.value = '';
+  settings.close();
+  await useM3UText(t);
+});
+$('#bUpdate').onclick = () => { settings.close(); refreshChannels(); };
+$('#sImgs').addEventListener('change', async e => {
+  const files = Array.from(e.target.files).filter(f => f.type.indexOf('image/') === 0);
+  for (const f of files) {
+    try { await DB.addImage(await shrink(f), f.name); }
+    catch (err) { toast('Não foi possível salvar ' + f.name + '.', 'bad'); }
+  }
+  e.target.value = '';
+  await loadAds();
+  renderThumbs();
+});
+$('#bTestFx').onclick = () => {
+  if (ads.length < 2) { toast('Envie pelo menos duas imagens para testar o efeito.', 'warn'); return; }
+  settings.close();
+  showNextAd();
+};
+$('#bClearFavs').onclick = () => { if (confirm('Remover todos os favoritos?')) { favs.clear(); LS.set('favs', []); updateTopBar(); } };
+$('#sClose').onclick = () => settings.close();
+
+/* ---------- botões do painel de TV ---------- */
+$('#bPrev').onclick = () => step(-1);
+$('#bNext').onclick = () => step(1);
+$('#bList').onclick = openDrawer;
+$('#dClose').onclick = closeDrawer;
+$('#tAll').onclick = () => setTab('all');
+$('#tFav').onclick = () => setTab('fav');
+$('#q').addEventListener('input', renderList);
+$('#group').addEventListener('change', renderList);
+$('#favBtn').onclick = () => { const c = channels[curIndex]; if (c) toggleFav(c.url); };
+$('#bFavOnly').onclick = () => {
+  favOnly = !favOnly; LS.set('favOnly', favOnly); updateTopBar();
+  if (favOnly && !favs.size) toast('Marque canais com ☆ para usar só os favoritos.', 'warn');
+};
+$('#bRefresh').onclick = refreshChannels;
+$('#bMute').onclick = () => { video.muted = !video.muted; updateTopBar(); };
+$('#bFull').onclick = toggleFull;
+$('#bSettings').onclick = openSettings;
+$('#fRetry').onclick = () => openChannel(curIndex);
+$('#fNext').onclick = () => step(1);
+$('#fUpdate').onclick = refreshChannels;
+
+function toggleFull() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+
+/* ---------- teclado / controle remoto ---------- */
+addEventListener('keydown', e => {
+  if (settings.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  if (/^[0-9]$/.test(e.key)) { onDigit(e.key); return; }
+  const k = e.key;
+  if (k === 'ArrowUp' || k === 'PageUp' || k === 'ChannelUp' || k === '+') { e.preventDefault(); step(1); }
+  else if (k === 'ArrowDown' || k === 'PageDown' || k === 'ChannelDown' || k === '-') { e.preventDefault(); step(-1); }
+  else if (k === 'f' || k === 'F') { const c = channels[curIndex]; if (c) toggleFav(c.url); }
+  else if (k === 'l' || k === 'L') { drawer.classList.contains('open') ? closeDrawer() : openDrawer(); }
+  else if (k === 'm' || k === 'M') { video.muted = !video.muted; updateTopBar(); }
+  else if (k === 'r' || k === 'R') { refreshChannels(); }
+  else if (k === 's' || k === 'S') { openSettings(); }
+  else if (k === 'Escape') { closeDrawer(); }
+});
+
+/* ---------- controles aparecem ao mexer e somem sozinhos ---------- */
+let idleT = null;
+function wake() {
+  document.body.classList.add('active');
+  clearTimeout(idleT);
+  idleT = setTimeout(() => {
+    if (!drawer.classList.contains('open') && !settings.open) document.body.classList.remove('active');
+  }, 4500);
+}
+['pointermove', 'pointerdown', 'keydown', 'touchstart'].forEach(ev => addEventListener(ev, wake, { passive: true }));
+
+/* ---------- início ---------- */
+(async function init() {
+  applyLayout();
+  updateTopBar();
+  wake();
+  scheduleAuto();
+  await loadAds();
+  const n = await loadChannels();
+  if (!n) { setStatus('Nenhum canal carregado. Abra as configurações e adicione uma lista M3U.', false); return; }
+  const last = LS.get('lastUrl', '');
+  let i = channels.findIndex(c => c.url === last);
+  if (i < 0) { const f = visibleIndices(); i = f.length ? f[0] : 0; }
+  openChannel(i);
+})();
+})();
+</script>
+</body>
+</html>
