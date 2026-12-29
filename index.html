@@ -234,7 +234,6 @@ label{display:grid;gap:4px;color:var(--muted);font-size:.9rem}
   </div>
 </dialog>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js"></script>
 <script>
 (function () {
 'use strict';
@@ -393,14 +392,114 @@ function scheduleAuto() {
   if (cfg.autoUpdateHours > 0) autoTimer = setInterval(reloadList, cfg.autoUpdateHours * 3600e3);
 }
 
-/* ---------- player com reconexão ---------- */
-let hls = null, cur = null, attempt = 0, retryTimer = null;
-const DIRECT = /\.(mp4|webm|ogv|mp3|aac|m4a)(\?|#|$)/i;
+/* ---------- player com reconexão (motor p/ aparelho fraco) ---------- */
+let hls = null, mp = null, dashP = null, cur = null, attempt = 0, retryTimer = null;
+let tvGen = 0, tvMethods = [], tvMethodIdx = 0, tvSuppressErr = false;
+let wdLastTime = -1, wdLastProgress = 0, wdStage = 0;
+
+function streamMethods(u){
+ var path=String(u||'').split('#')[0].split('?')[0].toLowerCase();
+ var m=path.match(/\.([a-z0-9]{2,5})$/),ext=m?m[1]:'';
+ if(ext==='m3u8'||ext==='m3u')return['hls','native'];
+ if(ext==='mpd')return['dash','native'];
+ if(ext==='ts'||ext==='flv')return['mpegts','native'];
+ if(/^(mp4|webm|mov|m4v|ogv|mp3|aac|m4a)$/.test(ext))return['native'];
+ return['hls','mpegts','native']; /* sem extensão, /live/ ou desconhecido: tenta HLS, depois TS, depois nativo */
+}
+var libCache={};
+function loadLib(key,url,globalName){
+ if(window[globalName])return Promise.resolve(true);
+ if(libCache[key])return libCache[key];
+ libCache[key]=new Promise(function(res){
+  var s=document.createElement('script');s.src=url;s.async=true;
+  s.onload=function(){res(!!window[globalName])};
+  s.onerror=function(){libCache[key]=null;res(false)};
+  document.head.appendChild(s);
+ });
+ return libCache[key];
+}
 
 function teardown() {
+  tvSuppressErr = true;
   if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+  if (mp) { try { mp.destroy(); } catch (e) {} mp = null; }
+  if (dashP) { try { dashP.reset(); } catch (e) {} dashP = null; }
   video.removeAttribute('src');
   try { video.load(); } catch (e) {}
+  setTimeout(() => { tvSuppressErr = false; }, 50);
+}
+function playIt() { const p = video.play(); if (p && p.catch) p.catch(() => {}); }
+function liveEdgeSeek() {
+  let t = null;
+  try { if (hls && isFinite(hls.liveSyncPosition)) t = hls.liveSyncPosition; } catch (e) {}
+  if (t === null) { try { if (video.seekable && video.seekable.length) t = Math.max(0, video.seekable.end(video.seekable.length - 1) - 1); } catch (e) {} }
+  if (t !== null && isFinite(t)) { try { video.currentTime = t; wdLastTime = t; } catch (e) {} }
+  playIt();
+}
+function methodFailed(gen) {
+  if (gen !== tvGen || !cur || cur.failed) return;
+  clearTimeout(cur.wd);
+  if (tvMethodIdx < tvMethods.length - 1) { tvMethodIdx++; startMethod(gen); }
+  else fail();
+}
+function startMethod(gen) {
+  const mine = cur, u = mine.ch.url, method = tvMethods[tvMethodIdx];
+  teardown();
+  mine.ok = false; mine.recovered = false;
+  wdStage = 0; wdLastTime = -1; wdLastProgress = Date.now();
+  clearTimeout(mine.wd);
+  mine.wd = setTimeout(() => { if (cur === mine && !mine.ok) methodFailed(gen); }, 15000);
+  if (method === 'native') { video.src = u; playIt(); return; }
+  if (method === 'hls') {
+    loadLib('hls', 'https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js', 'Hls').then(ok => {
+      if (gen !== tvGen || cur !== mine) return;
+      if (!ok || !Hls.isSupported()) { methodFailed(gen); return; }
+      let netRetries = 0, mediaRetries = 0;
+      hls = new Hls({enableWorker:true,lowLatencyMode:false,capLevelToPlayerSize:true,capLevelOnFPSDrop:true,
+   maxBufferLength:15,maxMaxBufferLength:30,maxBufferSize:20000000,maxBufferHole:0.5,backBufferLength:10,
+   liveSyncDurationCount:3,liveMaxLatencyDurationCount:6,startLevel:-1,initialLiveManifestSize:1,
+   abrBandWidthFactor:0.8,abrBandWidthUpFactor:0.7,testBandwidth:false,startFragPrefetch:true,
+   manifestLoadingTimeOut:10000,manifestLoadingMaxRetry:2,manifestLoadingRetryDelay:1000,manifestLoadingMaxRetryTimeout:8000,
+   levelLoadingTimeOut:10000,levelLoadingMaxRetry:3,levelLoadingRetryDelay:1000,levelLoadingMaxRetryTimeout:8000,
+   fragLoadingTimeOut:20000,fragLoadingMaxRetry:3,fragLoadingRetryDelay:1000,fragLoadingMaxRetryTimeout:16000});
+      hls.on(Hls.Events.MANIFEST_PARSED, () => { if (gen === tvGen) playIt(); });
+      hls.on(Hls.Events.ERROR, (ev, data) => {
+        if (gen !== tvGen || cur !== mine || !data.fatal) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) { mediaRetries++; mine.recovered = true; try { hls.recoverMediaError(); } catch (e) { methodFailed(gen); } }
+        else if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetries < 3) { netRetries++; try { hls.startLoad(); } catch (e) { methodFailed(gen); } }
+        else methodFailed(gen);
+      });
+      hls.loadSource(u);
+      hls.attachMedia(video);
+    });
+    return;
+  }
+  if (method === 'mpegts') {
+    loadLib('mpegts', 'https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js', 'mpegts').then(ok => {
+      if (gen !== tvGen || cur !== mine) return;
+      if (!ok || !mpegts.getFeatureList().mseLivePlayback) { methodFailed(gen); return; }
+      mp = mpegts.createPlayer({ type: /\.flv(\?|#|$)/i.test(u) ? 'flv' : 'mpegts', isLive: true, url: u },
+        { enableStashBuffer: true, stashInitialSize: 131072, lazyLoad: true, lazyLoadMaxDuration: 30, lazyLoadRecoverDuration: 10,
+          autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 30, autoCleanupMinBackwardDuration: 15 });
+      mp.on(mpegts.Events.ERROR, () => { if (gen === tvGen && cur === mine) methodFailed(gen); });
+      mp.attachMediaElement(video); mp.load(); playIt();
+    });
+    return;
+  }
+  if (method === 'dash') {
+    loadLib('dash', 'https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js', 'dashjs').then(ok => {
+      if (gen !== tvGen || cur !== mine) return;
+      if (!ok) { methodFailed(gen); return; }
+      dashP = dashjs.MediaPlayer().create();
+      try { dashP.updateSettings({ streaming: { buffer: { stableBufferTime: 12, bufferTimeAtTopQuality: 20 },
+        abr: { bandwidthSafetyFactor: 0.8 }, delay: { liveDelay: 12 }, liveCatchup: { enabled: true, maxDrift: 12 } } }); } catch (e) {}
+      dashP.on(dashjs.MediaPlayer.events.ERROR, () => { if (gen === tvGen && cur === mine) methodFailed(gen); });
+      dashP.on(dashjs.MediaPlayer.events.PLAYBACK_ERROR, () => { if (gen === tvGen && cur === mine) methodFailed(gen); });
+      dashP.initialize(video, u, true); playIt();
+    });
+    return;
+  }
+  methodFailed(gen);
 }
 
 function openChannel(index, isRetry) {
@@ -408,33 +507,16 @@ function openChannel(index, isRetry) {
   if (!ch) return;
   clearTimeout(retryTimer);
   if (cur) clearTimeout(cur.wd);
-  teardown();
   if (!isRetry) { attempt = 0; hideFail(); }
   curIndex = index;
   LS.set('lastUrl', ch.url);
   updateTopBar();
-  renderList();
+  markActiveList();
   setStatus(isRetry ? 'Reconectando em ' + ch.name + '… (tentativa ' + attempt + ' de ' + cfg.retries + ')' : 'Abrindo ' + ch.name + '…');
-
-  const mine = cur = { ch: ch, ok: false, failed: false, wd: null, recovered: false };
-  mine.wd = setTimeout(fail, 20000);
-  const playIt = () => { const p = video.play(); if (p && p.catch) p.catch(() => {}); };
-  try {
-    if (DIRECT.test(ch.url) || !(window.Hls && Hls.isSupported())) {
-      video.src = ch.url;
-      playIt();
-    } else {
-      hls = new Hls({ maxBufferLength: 20, manifestLoadingMaxRetry: 2, manifestLoadingRetryDelay: 1000, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 });
-      hls.on(Hls.Events.MANIFEST_PARSED, playIt);
-      hls.on(Hls.Events.ERROR, (ev, data) => {
-        if (cur !== mine || !data.fatal) return;
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mine.recovered) { mine.recovered = true; hls.recoverMediaError(); return; }
-        fail();
-      });
-      hls.loadSource(ch.url);
-      hls.attachMedia(video);
-    }
-  } catch (e) { fail(); }
+  cur = { ch: ch, ok: false, failed: false, wd: null, recovered: false };
+  tvMethods = streamMethods(ch.url);
+  tvMethodIdx = 0;
+  startMethod(++tvGen);
 }
 
 function fail() {
@@ -460,16 +542,44 @@ function fail() {
   }
 }
 
+/* watchdog anti-congelamento: nunca deixar a tela parada sem reação */
+function watchdogTick() {
+  if (!cur || cur.failed || !cur.ok) return;
+  const now = Date.now();
+  if (Math.abs(video.currentTime - wdLastTime) > 0.1) {
+    wdLastTime = video.currentTime; wdLastProgress = now;
+    if (wdStage > 0 && !video.paused) { wdStage = 0; attempt = 0; }
+    return;
+  }
+  if (now - wdLastProgress < 8000) return;
+  wdStage++; wdLastProgress = now;
+  if (wdStage === 1) { liveEdgeSeek(); }
+  else if (wdStage === 2) {
+    if (hls) { try { hls.recoverMediaError(); } catch (e) {} try { hls.startLoad(); } catch (e) {} liveEdgeSeek(); }
+    else if (mp) { try { mp.unload(); mp.load(); } catch (e) {} playIt(); }
+    else if (dashP) { liveEdgeSeek(); }
+    else { tvSuppressErr = true; try { video.load(); } catch (e) {} setTimeout(() => { tvSuppressErr = false; }, 50); playIt(); }
+  }
+  else { wdStage = 0; fail(); } /* reabre respeitando tentativas/intervalo configurados */
+}
+setInterval(watchdogTick, 2000);
+
 video.addEventListener('playing', () => {
   if (!cur) return;
   clearTimeout(cur.wd);
   cur.ok = true;
   attempt = 0;
+  wdLastProgress = Date.now();
+  wdLastTime = video.currentTime;
   hideStatus();
   hideFail();
 });
-video.addEventListener('waiting', () => { if (cur && cur.ok && !cur.failed) { clearTimeout(cur.wd); cur.wd = setTimeout(fail, 25000); } });
-video.addEventListener('error', () => { if (cur && !cur.failed) fail(); });
+video.addEventListener('waiting', () => { if (cur && cur.ok && !cur.failed && !wdLastProgress) wdLastProgress = Date.now(); });
+video.addEventListener('stalled', () => {});
+video.addEventListener('error', () => {
+  if (tvSuppressErr || !cur || cur.failed) return;
+  if (tvMethods[tvMethodIdx] === 'native') methodFailed(tvGen);
+});
 video.addEventListener('ended', () => { if (cur && !cur.failed) fail(); });
 addEventListener('online', () => { if (!$('#fail').hidden && curIndex >= 0) openChannel(curIndex); });
 
@@ -547,6 +657,7 @@ function renderList() {
     if (shown >= 300) return;
     shown++;
     const li = document.createElement('li');
+    li.dataset.i = i;
     if (i === curIndex) li.className = 'cur';
     const b = document.createElement('button');
     b.className = 'pick';
@@ -562,6 +673,10 @@ function renderList() {
   });
   $('#count').textContent = !total ? 'Nenhum canal encontrado.' : (total > shown ? 'Mostrando ' + shown + ' de ' + total + '. Use a busca para filtrar.' : total + ' canais');
 }
+function markActiveList() { /* só atualiza o item ativo, sem remontar a lista */
+  box_items().forEach(li => li.classList.toggle('cur', parseInt(li.dataset.i) === curIndex));
+}
+function box_items() { return Array.from($('#chList').children); }
 function openDrawer() { drawer.classList.add('open'); renderList(); wake(); }
 function closeDrawer() { drawer.classList.remove('open'); }
 function setTab(t) {
